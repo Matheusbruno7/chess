@@ -92,4 +92,52 @@ canvas{width:100%;display:block}
 .train-layout{display:grid;grid-template-columns:minmax(280px,600px) minmax(280px,400px);gap:20px;justify-content:center}.train-actions{display:flex;gap:8px;margin:14px 0;flex-wrap:wrap}
 .dlg{background:var(--card);color:var(--txt);border:0;border-radius:12px;max-width:480px;width:92%}.dlg::backdrop{background:#000a}.dlg label{display:block;margin:10px 0;font-size:13px;color:var(--muted)}.dlg input{width:100%;margin-top:4px}.dlg-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
 .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#111;color:#fff;padding:12px 22px;border-radius:8px;z-index:200;box-shadow:0 6px 24px #000a}
+/* estatísticas */
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;margin-bottom:10px}.kpis.big{margin-bottom:16px}
+.kpi{background:var(--card);border-radius:10px;padding:12px;text-align:center}.report-grid .kpi{background:#1e1d1b}
+.kpi-v{font-size:26px;font-weight:800;color:var(--green2)}.kpi-l{font-size:12px;color:var(--muted)}.kpi-s{font-size:11.5px;color:#cfcdca;margin-top:2px}
+.cols{display:flex;align-items:flex-end;gap:3px;height:150px;padding-top:6px}.col{flex:1;display:flex;flex-direction:column;align-items:center;height:100%;justify-content:flex-end;min-width:0}
+.col-bar{width:100%;border-radius:3px 3px 0 0;min-height:2px}.col span{font-size:10.5px;color:var(--muted);margin-top:3px}
+.stat-tbl td,.stat-tbl th{padding:5px}.nowrap{white-space:nowrap}
+.depth-hint{font-size:12.5px;margin-top:8px;line-height:1.4}.dh-ok{color:var(--green2)}.dh-warn{color:#f7c631}.dh-slow{color:#ffa459;font-weight:700}
+.clock:empty{display:none}
+.game-layout>*,.train-layout>*,.report-grid>*{min-width:0}
+
 @media(max-width:1000px){.hero{grid-template-columns:1fr}.hero h1{font-size:34px}.game-layout,.train-layout{grid-template-columns:1fr}.panel{max-height:none}.report-grid{grid-template-columns:1fr}.span2{grid-column:auto}.gl-head{display:none}.gl-row{grid-template-columns:50px 1fr 60px 80px}.gl-row>:nth-child(n+5){display:none}.top-search input{width:130px}}
+
+/* celular */
+@media(max-width:640px){
+  body{font-size:14px}
+  main{padding:10px 8px 80px}
+  .topbar{padding:8px 10px;gap:8px;flex-wrap:wrap}
+  .brand{font-size:18px}.logo{font-size:22px}
+  .top-search{order:3;width:100%;margin:0}.top-search input{flex:1;width:auto;min-width:0}
+  .icon-btn{margin-left:auto}
+  .hero{padding:10px 0;gap:20px}.hero-board{max-width:260px;margin:0 auto;width:100%}.hero h1{font-size:28px}.hero p{font-size:15px}
+  .hero-search{flex-direction:column}.btn-lg{font-size:16px;padding:12px}
+  .card{padding:12px;border-radius:8px}
+  .player-head{gap:12px}.avatar{width:60px;height:60px;font-size:28px}.ph-info h1{font-size:20px}
+  .ratings{margin:0;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px}.rating-card{min-width:0;padding:8px}.rc-value{font-size:18px}
+  .tabs{overflow-x:auto;scrollbar-width:none}.tabs a{padding:10px 14px;white-space:nowrap}
+  .toolbar{gap:8px}.toolbar select{flex:1}.seg{overflow-x:auto;max-width:100%;scrollbar-width:none}.seg button{white-space:nowrap;padding:6px 10px}
+  .toolbar .grow{display:none}#batchBtn{flex:1}
+  .gl-row{grid-template-columns:34px 1fr 44px 64px;gap:6px;padding:10px 8px}.tc{font-size:16px}.res{font-size:18px}
+  .gl-player{font-size:13px;flex-wrap:wrap}.opening{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .game-top{flex-wrap:wrap;gap:8px}.gt-title{order:3;width:100%;flex:auto;font-size:13px}
+  .board-row{gap:4px}.evalbar{width:14px}.evaltext{font-size:8px;writing-mode:vertical-rl;transform:rotate(180deg)}
+  .strip{padding:6px 0 6px 18px;gap:8px}.sp-avatar{width:28px;height:28px;font-size:13px}.sp-name{font-size:13px;min-width:0}
+  .acc-pill{font-size:11px;padding:0 6px}.clock{font-size:16px;min-width:64px;padding:3px 8px}
+  .coord{font-size:9px}
+  /* controles fixos no rodapé, como no app do chess.com */
+  .controls{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--bg2);padding:8px 8px calc(8px + env(safe-area-inset-bottom));gap:6px;box-shadow:0 -4px 16px #0007}
+  .controls button{padding:12px 0;font-size:18px}
+  .panel{border-radius:8px}.panel-head{padding:10px 12px;font-size:15px}.panel-body{padding:8px;gap:10px}
+  .coach-msg{padding:10px;gap:8px}.coach-avatar{width:32px;height:32px;font-size:18px}
+  .move-list{max-height:200px}
+  .acc-num{font-size:26px}
+  .report-grid{gap:10px}.hide-sm{display:none}.kpi-v{font-size:20px}.kpis{grid-template-columns:repeat(2,1fr)}
+  .cols{height:110px;gap:2px}.col span{font-size:8.5px}
+  .hbar{grid-template-columns:80px 1fr 26px}
+  .toast{bottom:80px;width:90%;text-align:center}
+  .train-actions .btn{flex:1}
+}

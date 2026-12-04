@@ -7,6 +7,8 @@ Página estática que analisa as partidas de **qualquer conta do chess.com** (ba
 - Revisão lance a lance no estilo chess.com: Brilhante, Ótimo, Melhor, Excelente, Bom, Teoria, Imprecisão, Erro, Oportunidade perdida e Capivarada
 - Explicação do treinador, melhor linha, "Tentar novamente" e variantes livres no tabuleiro
 - Motor ao vivo com as 3 melhores linhas, barra de avaliação, gráfico de vantagem e precisão por jogador e por fase
+- **Estatísticas**: aproveitamento real × esperado pelo rating, performance, sequências, desempenho por horário e dia da semana, por diferença de rating, por duração, como você vence e perde, uso do relógio, primeiro lance, respostas a 1.e4/1.d4, adversários frequentes e evolução da precisão
+- Layout adaptado para celular, com controles fixos no rodapé
 - Análise em lote, **Relatório** (aberturas, evolução do rating, onde você erra, dicas de estudo) e **Treinar** (seus erros viram exercícios)
 - **Coach IA** opcional: explicações em linguagem natural por qualquer API compatível com OpenAI (padrão: Amazon Ergo via OpenRouter). Para usar, configure a sua chave no ⚙.
 

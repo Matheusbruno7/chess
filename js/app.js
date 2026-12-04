@@ -7,6 +7,7 @@ import {
   estimateRating, fmtEval, toCp, winPct, uciToMove, pvToSan, studyTips,
 } from './analysis.js';
 import { getSettings, saveSettings, coachEnabled, askCoach } from './coach.js';
+import { renderStats } from './stats.js';
 
 // ---------- utilidades ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -195,12 +196,13 @@ async function renderPlayer(user, tab) {
     </div>
   </section>
   <nav class="tabs">
-    ${[['partidas', 'Partidas'], ['relatorio', 'Relatório'], ['treinar', 'Treinar']].map(([k, l]) =>
+    ${[['partidas', 'Partidas'], ['estatisticas', 'Estatísticas'], ['relatorio', 'Relatório'], ['treinar', 'Treinar']].map(([k, l]) =>
       `<a href="#/u/${encodeURIComponent(P.user)}/${k}" class="${tab === k ? 'active' : ''}">${l}</a>`).join('')}
   </nav>
   <section id="tabBody"></section>`;
   if (!P.archives.length) { $('#tabBody').innerHTML = '<div class="empty">Esta conta ainda não tem partidas.</div>'; return; }
   if (tab === 'relatorio') return renderReport();
+  if (tab === 'estatisticas') return renderStatsTab();
   if (tab === 'treinar') return renderTraining();
   return renderGamesTab();
 }
@@ -294,6 +296,25 @@ async function batchAnalyze(list, n, y, m) {
   toast(cancelled ? 'Análise em lote interrompida.' : 'Análise em lote concluída! Veja o Relatório e o Treinar.');
 }
 
+// ---------- estimativa de tempo por profundidade ----------
+// Segundos aproximados por posição (Stockfish 19 Lite num notebook comum). O NNUE completo é ~2,5× mais lento.
+const SEC_PER_POS = { 12: 0.1, 16: 0.35, 20: 1.2, 24: 4, 30: 18 };
+function estimateMinutes(depth, positions) {
+  const s = (SEC_PER_POS[depth] || 1) * positions * (getVariant() === 'full' ? 2.5 : 1);
+  if (s < 60) return `~${Math.max(5, Math.round(s / 5) * 5)} segundos`;
+  const lo = Math.round(s / 60), hi = Math.round((s * 2) / 60);
+  return `~${lo}–${hi} minutos`;
+}
+function depthHint(depth, positions) {
+  const level = depth >= 30 ? 'slow' : depth >= 24 ? 'warn' : 'ok';
+  const msg = {
+    ok: 'Boa relação entre velocidade e precisão.',
+    warn: '⚠️ Profundidade alta: análise mais precisa, porém bem mais demorada.',
+    slow: '🐢 Profundidade máxima: a mais precisa, mas MUITO demorada. Recomendado só para partidas importantes.',
+  }[level];
+  return `<span class="dh-${level}">${msg}</span> <span class="muted">Tempo estimado: <b>${estimateMinutes(depth, positions)}</b>${getVariant() === 'full' ? ' (NNUE completo)' : ''}.</span>`;
+}
+
 // ---------- análise (compartilhada) ----------
 async function runAnalysis(game, depth, onProgress, isCancelled) {
   const evals = new Array(game.fens.length);
@@ -346,6 +367,21 @@ function finalizeAnalysis({ id, game, evals, depth, user, raw, route }) {
   const pz = store.get('pz:' + key, []).filter((p) => !p.id.startsWith(id + '-'));
   store.set('pz:' + key, [...puzzles, ...pz].slice(0, 400));
   return results;
+}
+
+// ---------- ESTATÍSTICAS ----------
+async function renderStatsTab() {
+  const body = $('#tabBody');
+  body.innerHTML = `<div class="loading"><div class="spinner"></div>Calculando estatísticas…</div>`;
+  const nMonths = Math.min(P.reportMonths || 3, P.archives.length);
+  let games;
+  try { games = (await Promise.all(P.archives.slice(0, nMonths).map((u) => api.getMonth(u)))).flat(); }
+  catch (e) { body.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (!body.isConnected) return;
+  renderStats(body, {
+    user: P.user, games, nMonths, sums: store.get('sum:' + P.user.toLowerCase(), {}),
+    onPeriod: (n) => { P.reportMonths = n; renderStatsTab(); },
+  });
 }
 
 // ---------- RELATÓRIO ----------
@@ -615,7 +651,10 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
     const box = $('#analyzeBox');
     if (S.analyzing) {
       const done = S.evals.filter(Boolean).length;
-      box.innerHTML = `<div class="analyze-box"><div>Analisando com Stockfish (profundidade ${S.depth})… ${done}/${game.fens.length}</div>
+      const el = (Date.now() - S.anStart) / 1000;
+      const eta = done > 2 ? Math.round((el / done) * (game.fens.length - done)) : null;
+      box.innerHTML = `<div class="analyze-box"><div>Analisando com Stockfish (profundidade ${S.depth})… ${done}/${game.fens.length}
+        ${eta != null ? `<span class="muted small"> · faltam ~${eta >= 60 ? Math.round(eta / 60) + ' min' : eta + ' s'}</span>` : ''}</div>
         <div class="progress"><div style="width:${(100 * done) / game.fens.length}%"></div></div>
         <button class="btn btn-sm btn-dark" id="cancelAn">Cancelar</button></div>`;
       $('#cancelAn').onclick = () => { S.cancelled = true; };
@@ -632,14 +671,25 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
           <option value="30">Máxima (prof. 30 — lenta)</option>
         </select>
         <button class="btn ${has ? 'btn-dark' : 'btn-green'}" id="runAn">${has ? 'Reanalisar' : '⚡ Analisar partida'}</button>
-      </div></div>`;
+      </div>
+      <div id="depthHint" class="depth-hint"></div></div>`;
     $('#depthSel').value = [16, 20, 24, 30].includes(S.depth) ? String(S.depth) : '20';
-    $('#runAn').onclick = startAnalysis;
+    const showHint = () => {
+      const d = +$('#depthSel').value;
+      $('#depthHint').innerHTML = depthHint(d, game.fens.length);
+    };
+    $('#depthSel').onchange = showHint;
+    showHint();
+    $('#runAn').onclick = () => {
+      const d = +$('#depthSel').value;
+      if (d >= 30 && !confirm(`A profundidade ${d} é muito mais lenta: esta partida pode levar ${estimateMinutes(d, game.fens.length)} para ser analisada. Deseja continuar?`)) return;
+      startAnalysis();
+    };
   }
 
   async function startAnalysis() {
     S.depth = +$('#depthSel').value;
-    S.analyzing = true; S.cancelled = false; S.evals = []; S.results = [];
+    S.analyzing = true; S.cancelled = false; S.evals = []; S.results = []; S.anStart = Date.now();
     live.stop();
     renderAnalyzeBox(); renderAll();
     try {
