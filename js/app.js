@@ -8,6 +8,8 @@ import {
 } from './analysis.js';
 import { getSettings, saveSettings, coachEnabled, askCoach } from './coach.js';
 import { renderStats } from './stats.js';
+import { analyseGame, workerCount, stopAll } from './fastanalysis.js';
+import { renderStudy, createChapter } from './study.js';
 
 // ---------- utilidades ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -45,7 +47,6 @@ const store = {
   },
 };
 
-const engine = new Engine(); // análise completa da partida
 const live = new Engine();   // análise ao vivo da posição exibida
 
 // ---------- roteamento ----------
@@ -59,6 +60,9 @@ function route() {
   window.scrollTo(0, 0);
   if (parts[0] === 'u' && parts[1]) return renderPlayer(parts[1], parts[2] || 'partidas');
   if (parts[0] === 'g' && parts[4]) return openChessComGame(parts[1], parts[2], parts[3], parts[4]);
+  if (parts[0] === 'estudo') {
+    return renderStudy(app, { sub: parts[1], arg: parts[2], live, toast, go, setCleanup: (fn) => { cleanup = fn; } });
+  }
   if (parts[0] === 'pgn') {
     const pgn = sessionStorage.getItem('pgn');
     if (pgn) return renderGame({ pgn, id: 'pgn-' + hash(pgn), user: null, raw: null });
@@ -189,6 +193,7 @@ async function renderPlayer(user, tab) {
       <h1>${pr.title ? `<span class="title-badge">${esc(pr.title)}</span>` : ''}${esc(P.user)}</h1>
       <div class="muted">${esc(pr.name || '')} ${pr.joined ? '· Membro desde ' + fmtDate(pr.joined) : ''} ${pr.followers != null ? '· ' + pr.followers + ' seguidores' : ''}</div>
       <a class="muted small" href="${esc(pr.url)}" target="_blank" rel="noopener">Ver perfil no chess.com ↗</a>
+      <div><a class="btn btn-sm btn-dark" style="margin-top:8px" href="#/estudo/p/${encodeURIComponent(P.user)}">🔍 Explorar repertório</a></div>
     </div>
     <div class="ratings">
       ${rating('chess_rapid', 'Rápida', '⏱')}${rating('chess_blitz', 'Blitz', '⚡')}${rating('chess_bullet', 'Bullet', '•')}${rating('chess_daily', 'Diária', '☀')}
@@ -281,13 +286,13 @@ async function batchAnalyze(list, n, y, m) {
       const el = $('#batchStatus');
       if (el) el.innerHTML = `<div class="card progress-card">Analisando ${k + 1}/${todo.length}: ${esc(g.white.username)} × ${esc(g.black.username)}
         <div class="progress"><div style="width:0%"></div></div><button class="btn btn-sm btn-dark" id="batchStop">Parar</button></div>`;
-      $('#batchStop')?.addEventListener('click', () => { cancelled = true; });
-      const evals = await runAnalysis(game, 16, (i, t) => {
+      $('#batchStop')?.addEventListener('click', () => { cancelled = true; stopAll(); });
+      const out = await runAnalysis(game, 16, ({ frac }) => {
         const bar = $('#batchStatus .progress div');
-        if (bar) bar.style.width = (100 * i / t) + '%';
+        if (bar) bar.style.width = (100 * frac) + '%';
       }, () => cancelled);
-      if (!evals) break;
-      finalizeAnalysis({ id: api.gameId(g), game, evals, depth: 16, user: P.user, raw: g, route: `#/g/${encodeURIComponent(P.user)}/${y}/${m}/${api.gameId(g)}` });
+      if (!out) break;
+      finalizeAnalysis({ id: api.gameId(g), game, evals: out.evals, depth: 16, user: P.user, raw: g, route: `#/g/${encodeURIComponent(P.user)}/${y}/${m}/${api.gameId(g)}` });
     }
   } finally {
     P.batch = false;
@@ -298,9 +303,11 @@ async function batchAnalyze(list, n, y, m) {
 
 // ---------- estimativa de tempo por profundidade ----------
 // Segundos aproximados por posição (Stockfish 19 Lite num notebook comum). O NNUE completo é ~2,5× mais lento.
-const SEC_PER_POS = { 12: 0.1, 16: 0.35, 20: 1.2, 24: 4, 30: 18 };
+const SEC_PER_POS = { 14: 0.2, 16: 0.35, 20: 1.2, 24: 4, 30: 18 };
 function estimateMinutes(depth, positions) {
-  const s = (SEC_PER_POS[depth] || 1) * positions * (getVariant() === 'full' ? 2.5 : 1);
+  // passada rápida + aprofundamento em ~70% das posições, dividido entre os motores paralelos
+  const per = depth > 18 ? SEC_PER_POS[14] + 0.7 * (SEC_PER_POS[depth] || 1) : SEC_PER_POS[depth] || 1;
+  const s = (per * positions * (getVariant() === 'full' ? 2.5 : 1)) / (workerCount() * 0.85);
   if (s < 60) return `~${Math.max(5, Math.round(s / 5) * 5)} segundos`;
   const lo = Math.round(s / 60), hi = Math.round((s * 2) / 60);
   return `~${lo}–${hi} minutos`;
@@ -316,15 +323,18 @@ function depthHint(depth, positions) {
 }
 
 // ---------- análise (compartilhada) ----------
+// onProgress({ frac 0..1, label, evals }) · retorna { evals, info } ou null se cancelado
 async function runAnalysis(game, depth, onProgress, isCancelled) {
-  const evals = new Array(game.fens.length);
-  for (let i = 0; i < game.fens.length; i++) {
-    if (isCancelled && isCancelled()) return null;
-    const fen = game.fens[i];
-    evals[i] = terminalEval(fen) || normalize(fen, await engine.analyse(fen, { depth, multipv: 2 }));
-    onProgress && onProgress(i + 1, game.fens.length, evals);
-  }
-  return evals;
+  const twoPass = depth > 18;
+  const W = twoPass ? { cloud: [0, 0.05], quick: [0.05, 0.3], deep: [0.35, 0.65] } : { cloud: [0, 0.05], quick: [0.05, 0.95] };
+  const LBL = { cloud: 'Consultando aberturas na nuvem', quick: twoPass ? 'Passada rápida' : 'Analisando posições', deep: `Aprofundando posições críticas (prof. ${depth})` };
+  return analyseGame(game, depth, {
+    isCancelled,
+    onProgress: ({ stage, done, total, evals }) => {
+      const [a, w] = W[stage];
+      onProgress({ frac: a + w * (total ? done / total : 1), label: `${LBL[stage]} ${done}/${total}`, evals });
+    },
+  });
 }
 
 function finalizeAnalysis({ id, game, evals, depth, user, raw, route }) {
@@ -609,6 +619,7 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
     <div class="gt-title"><b>${esc(white.username)}</b> (${white.rating}) × <b>${esc(black.username)}</b> (${black.rating})
       <span class="muted">· ${result} ${raw ? '· ' + esc(api.endReason(raw)) + ' · ' + api.timeControlLabel(raw.time_control) + ' · ' + fmtDate(raw.end_time) : ''}</span>
       <div class="muted small">${esc(raw ? api.openingName(raw) : H.Opening || H.ECO || '')}</div></div>
+    <button class="btn btn-green btn-sm" id="toStudy">📚 Estudar</button>
     ${raw ? `<a class="btn btn-dark btn-sm" target="_blank" rel="noopener" href="${esc(raw.url)}">Abrir no chess.com ↗</a>` : ''}
   </div>
   <div class="game-layout">
@@ -646,23 +657,42 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
   const board = new Board($('#board'), { onMove: onBoardMove });
   board.setOrientation(myC);
 
+  // Envia a partida para a Sala de estudos, com os comentários da análise nos lances importantes
+  $('#toStudy').onclick = () => {
+    const comments = {};
+    S.results.forEach((r, i) => {
+      if (!r || ['book', 'best', 'excellent', 'good'].includes(r.cls)) return;
+      comments[i + 1] = `${CLS[r.cls].label} (${fmtEval(r.evalAfter.cp, r.evalAfter.mate)}). ${r.isBest ? '' : 'Melhor: ' + r.bestPv.slice(0, 5).join(' ')}`.trim();
+    });
+    const id = createChapter({
+      name: `${white.username} × ${black.username}${raw ? ' · ' + fmtDate(raw.end_time) : ''}`,
+      pgn, comments, orientation: board.orientation, source: raw ? 'chess.com' : 'PGN',
+    });
+    go('#/estudo/c/' + id);
+  };
+
   // ----- caixa de análise -----
   function renderAnalyzeBox() {
     const box = $('#analyzeBox');
     if (S.analyzing) {
-      const done = S.evals.filter(Boolean).length;
+      const p = S.prog || { frac: 0, label: 'Carregando o Stockfish…' };
       const el = (Date.now() - S.anStart) / 1000;
-      const eta = done > 2 ? Math.round((el / done) * (game.fens.length - done)) : null;
-      box.innerHTML = `<div class="analyze-box"><div>Analisando com Stockfish (profundidade ${S.depth})… ${done}/${game.fens.length}
-        ${eta != null ? `<span class="muted small"> · faltam ~${eta >= 60 ? Math.round(eta / 60) + ' min' : eta + ' s'}</span>` : ''}</div>
-        <div class="progress"><div style="width:${(100 * done) / game.fens.length}%"></div></div>
+      const eta = p.frac > 0.08 ? Math.round((el / p.frac) * (1 - p.frac)) : null;
+      box.innerHTML = `<div class="analyze-box"><div>⚡ Stockfish × ${workerCount()} em paralelo · profundidade ${S.depth}</div>
+        <div class="small muted">${esc(p.label)}${eta != null ? ` · faltam ~${eta >= 60 ? Math.round(eta / 60) + ' min' : eta + ' s'}` : ''}</div>
+        <div class="progress"><div style="width:${100 * p.frac}%"></div></div>
         <button class="btn btn-sm btn-dark" id="cancelAn">Cancelar</button></div>`;
-      $('#cancelAn').onclick = () => { S.cancelled = true; };
+      $('#cancelAn').onclick = () => { S.cancelled = true; stopAll(); };
       return;
     }
     const has = S.results.length && S.results.every(Boolean);
+    const inf = S.anInfo;
+    const infoTxt = inf ? ` em ${inf.seconds < 60 ? Math.round(inf.seconds) + ' s' : (inf.seconds / 60).toFixed(1) + ' min'}
+      <span title="Posições do cache · da nuvem do Lichess · aprofundadas · já decididas (sem aprofundar)">(${[
+        inf.cached ? inf.cached + ' do cache' : '', inf.cloud ? inf.cloud + ' da nuvem' : '',
+        inf.deep ? inf.deep + ' aprofundadas' : '', inf.skipped ? inf.skipped + ' já decididas' : ''].filter(Boolean).join(' · ')})</span>` : '';
     box.innerHTML = `<div class="analyze-box ${has ? 'compact' : ''}">
-      ${has ? `<span class="muted small">Analisada na profundidade ${S.depth}.</span>` : '<div class="muted">Esta partida ainda não foi analisada.</div>'}
+      ${has ? `<span class="muted small">Analisada na profundidade ${S.depth}${infoTxt}.</span>` : '<div class="muted">Esta partida ainda não foi analisada.</div>'}
       <div class="row">
         <select id="depthSel">
           <option value="16">Rápida (prof. 16)</option>
@@ -689,15 +719,18 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
 
   async function startAnalysis() {
     S.depth = +$('#depthSel').value;
-    S.analyzing = true; S.cancelled = false; S.evals = []; S.results = []; S.anStart = Date.now();
+    S.analyzing = true; S.cancelled = false; S.evals = []; S.results = []; S.anStart = Date.now(); S.prog = null; S.anInfo = null;
     live.stop();
     renderAnalyzeBox(); renderAll();
+    let lastPaint = 0;
     try {
-      const evals = await runAnalysis(game, S.depth, (i, t, ev) => {
-        S.evals = ev.slice();
-        if (i % 2 === 0 || i === t) { renderAnalyzeBox(); drawGraph(); }
+      const out = await runAnalysis(game, S.depth, (p) => {
+        S.prog = p; S.evals = p.evals;
+        if (Date.now() - lastPaint > 250) { lastPaint = Date.now(); renderAnalyzeBox(); drawGraph(); }
       }, () => S.cancelled || !document.body.contains($('#board')));
-      if (!evals) { S.analyzing = false; S.evals = []; renderAnalyzeBox(); renderAll(); return; }
+      if (!out) { S.analyzing = false; S.evals = []; renderAnalyzeBox(); renderAll(); return; }
+      const evals = out.evals;
+      S.anInfo = out.info;
       S.evals = evals;
       S.results = finalizeAnalysis({ id, game, evals, depth: S.depth, user, raw, route: gameRoute });
     } catch (e) {
@@ -1101,6 +1134,7 @@ function renderGame({ pgn, id, user, raw, route: gameRoute }) {
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', onResize);
     if (playTimer) clearInterval(playTimer);
+    if (S.analyzing) stopAll();
     S.cancelled = true; S.liveToken++;
     live.stop();
   };

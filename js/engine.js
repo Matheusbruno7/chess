@@ -59,7 +59,8 @@ function parseInfo(line) {
 }
 
 export class Engine {
-  constructor() {
+  constructor({ hash = null } = {}) {
+    this.hashOverride = hash;
     this.worker = null;
     this.readyPromise = null;
     this.queue = Promise.resolve();
@@ -74,7 +75,7 @@ export class Engine {
     if (!this.readyPromise) {
       this.variant = v;
       this.readyPromise = workerUrl(v)
-        .then((url) => this._start(url, VARIANTS[v].hash))
+        .then((url) => this._start(url, this.hashOverride || VARIANTS[v].hash))
         .catch((e) => { this.readyPromise = null; throw e; });
     }
     return this.readyPromise;
@@ -114,17 +115,22 @@ export class Engine {
    * Analisa uma posição. Retorna { lines:[{multipv,depth,cp|mate,pv[]}], bestmove }.
    * Pontuação do ponto de vista de quem joga (padrão UCI).
    */
-  analyse(fen, { depth = 18, multipv = 1, movetime = null, onInfo = null, isStale = null } = {}) {
+  analyse(fen, { depth = 18, multipv = 1, movetime = null, maxTime = null, onInfo = null, isStale = null } = {}) {
     const job = this.queue.then(async () => {
       await this.init();
       if (isStale && isStale()) return null;
       return new Promise((resolve) => {
         const lines = [];
+        let stopped = false;
         this.handler = (line) => {
           if (line.startsWith('info') && line.includes(' pv ')) {
             const p = parseInfo(line);
             if (p) {
               lines[p.multipv - 1] = p;
+              // Mate curto já encontrado: aprofundar não muda nada e pode demorar muito (explosão da 2ª linha).
+              if (!stopped && maxTime && p.multipv === 1 && p.mate != null && Math.abs(p.mate) <= 6 && p.depth >= Math.min(depth, 14)) {
+                stopped = true; this.send('stop');
+              }
               if (onInfo && p.multipv === Math.min(multipv, lines.length)) onInfo(lines.filter(Boolean), p.depth);
             }
           } else if (line.startsWith('bestmove')) {
@@ -134,7 +140,8 @@ export class Engine {
         };
         this.send('setoption name MultiPV value ' + multipv);
         this.send('position fen ' + fen);
-        this.send(movetime ? 'go movetime ' + movetime : 'go depth ' + depth);
+        // maxTime: teto de segurança — para no que vier primeiro (profundidade ou tempo)
+        this.send(movetime ? 'go movetime ' + movetime : 'go depth ' + depth + (maxTime ? ' movetime ' + maxTime : ''));
       });
     });
     this.queue = job.catch(() => {});
